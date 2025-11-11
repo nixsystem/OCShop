@@ -1,0 +1,122 @@
+-- uploader.lua for OpenComputers
+local internet = require("internet")
+local filesystem = require("filesystem")
+local io = io
+local component = require("component")
+local event = require("event")
+
+-- CONFIG
+local SERVER_URL = "https://logmonitor.nikita2007558.com/upload/save_upload.php" -- без слэша
+local AUTH_TOKEN = "61Iky0StaFyWv0RE6T9ogILVtCDaSp5BUhl4JLGDRUCEgPHoox7qrJbi9cYHTIeq"
+local ROOT_DIR = "/home" -- что нужно отправлять
+local ALLOWED_EXT = { dat=true, txt=true, lua=true, log=true, cfg=true, json=true, bin=true, png=true, jpg=true, zip=true }
+local BATCH_SLEEP = 1 -- пауза между запросами, чтоб не перегружать сеть
+
+-- utils
+local function split_path(path)
+  -- возвращает path без ведущего слэша
+  if path:sub(1,1) == "/" then
+    return path:sub(2)
+  end
+  return path
+end
+
+local function allowed_extension(path)
+  local ext = path:match("%.([^./\\]+)$")
+  if not ext then return true end -- если нет расширения — разрешаем
+  ext = ext:lower()
+  return ALLOWED_EXT[ext] ~= nil
+end
+
+local function read_file(path)
+  local fh, err = io.open(path, "rb")
+  if not fh then return nil, err end
+  local content = fh:read("*a")
+  fh:close()
+  return content
+end
+
+-- рекурсивный обход
+local function walk(dir, callback)
+  for entry in filesystem.list(dir) do
+    local full = dir .. "/" .. entry
+    if filesystem.isDirectory(full) then
+      walk(full, callback)
+    else
+      callback(full)
+    end
+  end
+end
+
+-- отправка одного файла
+local function send_file(fullpath)
+  if not allowed_extension(fullpath) then
+    print("skip ext: " .. fullpath)
+    return
+  end
+
+  local body, err = read_file(fullpath)
+  if not body then
+    print("read error: " .. fullpath .. " -> " .. tostring(err))
+    return
+  end
+
+  -- X-Filename: отправим путь относительно корня, без ведущего слеша
+  local filename_header = split_path(fullpath)
+
+  local headers = {
+    ["X-Filename"] = filename_header,
+    ["X-Auth-Token"] = AUTH_TOKEN,
+    ["Content-Type"] = "application/octet-stream",
+    ["Content-Length"] = tostring(#body)
+  }
+
+  -- internet.request возвращает итератор для чтения ответа
+  local ok, resOrErr = pcall(function()
+    local result = internet.request(SERVER_URL, body, headers)
+    if not result then
+      return nil, "no handle"
+    end
+    
+    -- собрать ответ - result это итератор-функция
+    local resp = ""
+    while true do
+      local chunk = result()
+      if not chunk then break end
+      resp = resp .. chunk
+    end
+    
+    return {code = 200, body = resp}
+  end)
+
+  if not ok or not resOrErr then
+    print("upload failed: " .. fullpath .. " -> " .. tostring(resOrErr))
+    return
+  end
+
+  if type(resOrErr) == "table" and (resOrErr.code == 200 or resOrErr.code == 201) then
+    print("uploaded: " .. fullpath .. " -> " .. tostring(resOrErr.code))
+  else
+    print("server response for " .. fullpath .. ": " .. tostring(resOrErr.code) .. " body: " .. tostring(resOrErr.body))
+  end
+
+  os.sleep(BATCH_SLEEP)
+end
+
+-- main
+print("Starting upload of "..ROOT_DIR)
+if not filesystem.exists(ROOT_DIR) then
+  print("Directory not found: " .. ROOT_DIR)
+  return
+end
+
+local count = 0
+local failed = 0
+
+walk(ROOT_DIR, function(file)
+  count = count + 1
+  io.write(string.format("[%d] ", count))
+  send_file(file)
+end)
+
+print("Done. Files processed: " .. tostring(count))

@@ -1,0 +1,18 @@
+{
+    {
+        id = "industrial_craft",
+        name = "Industrial Craft"
+    },
+    {
+        id = "draconic_evolution",
+        name = "Draconic Evolution"
+    },
+    {
+        id = "thermal_dynamics",
+        name = "Thermal Dynamics"
+    },
+    {
+        id = "other",
+        name = "Другое"
+    }
+}
